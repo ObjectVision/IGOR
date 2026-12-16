@@ -27,17 +27,23 @@ container Analysis
 		attribute<bool>     ESTAT_Sex_0_and_with_ARDECO_pop (e) := ESTAT_Total_Sex < 1f && P_e > 0f;
 		attribute<bool>     ESTAT_Age_0_and_with_ARDECO_pop (e) := ESTAT_Total_Age < 1f && P_e > 0f;
 		
-		attribute<Share>    Share_M_LAU                     (r) := (sum(Population/AGEGROUP5_SEX_perLAU/result/SexClass_rel == Sex/v/M ? Population/AGEGROUP5_SEX_perLAU/result/Pop : 0f, Population/AGEGROUP5_SEX_perLAU/result/LAU_rel) / Q_asr/Total)[Share];
-		attribute<Share>    Share_F_LAU                     (r) := 1f - Share_M_LAU;
-		attribute<Share>    Share_LT15_LAU                  (r) := (sum(Population/AGEGROUP5_SEX_perLAU/result/BroadAgeClass_rel == BroadClasses/v/LT15 ? Population/AGEGROUP5_SEX_perLAU/result/Pop : 0f, Population/AGEGROUP5_SEX_perLAU/result/LAU_rel) / Q_asr/Total)[Share];
-		attribute<Share>    Share_15_64_LAU                 (r) := (sum(Population/AGEGROUP5_SEX_perLAU/result/BroadAgeClass_rel == BroadClasses/v/_15_64 ? Population/AGEGROUP5_SEX_perLAU/result/Pop : 0f, Population/AGEGROUP5_SEX_perLAU/result/LAU_rel) / Q_asr/Total)[Share];
-		attribute<Share>    Share_GE65_LAU                  (r) := (sum(Population/AGEGROUP5_SEX_perLAU/result/BroadAgeClass_rel == BroadClasses/v/GE65 ? Population/AGEGROUP5_SEX_perLAU/result/Pop : 0f, Population/AGEGROUP5_SEX_perLAU/result/LAU_rel) / Q_asr/Total)[Share];
+		//	LAU-level sex and broad-age shares, the fallback of E_is / E_ib for 1 km cells where the ESTAT grids are empty (issue #6).
+		//	Derived from Q_asr, the LAU pyramid AFTER the NUTS3 fallback of #12, and deliberately not from the raw census rows:
+		//	on a LAU without usable census rows the raw numerator is 0 while Q_asr/Total is P_r, so the earlier raw/Q_asr mix
+		//	produced broad shares of 0 (and Share_F_LAU = 1) for exactly the LAUs the fallback exists for; A_i then divided
+		//	by 0 and the cells lost their population (issue #20).
+		attribute<Share>    Share_M_LAU                     (r) := impl/Q_s_shares/M;
+		attribute<Share>    Share_F_LAU                     (r) := impl/Q_s_shares/F;
+		attribute<Share>    Share_LT15_LAU                  (r) := impl/Q_b_shares/LT15;
+		attribute<Share>    Share_15_64_LAU                 (r) := impl/Q_b_shares/_15_64;
+		attribute<Share>    Share_GE65_LAU                  (r) := impl/Q_b_shares/GE65;
 	
 		attribute<Person>   P_r                             (r) := sum(P_i, i/r_rel); //debug
 		// attribute<Person>   Diff_Q_and_P                    (r) := Q_asr_Raw/total -  P_r; //debug
 		// attribute<Person>   Diff_Q_and_P_ifany0             (r) := Q_asr_Raw/total == 0f || P_r == 0f ? Diff_Q_and_P : 0f; //debug
 		
 		attribute<bool>     Qr_0_and_Pr_gt0                 (r) := impl/Q_asr_Raw/Total == 0f && P_r > 0f; //issue #12
+		attribute<bool>     Q_asr_null_and_Pr_gt0           (r) := !IsDefined(Q_asr/Total) && P_r > 0f, Descr = "This LAU has no census of its own, and the NUTS3 fallback of #12 cannot fill it: either the LAU has no NUTS3 region (NUTS3_rel is null, as for Mount Athos), or its NUTS3 region has no census population either (0/0). So it has no target pyramid and its cells end at A_i = 0; issue #19";
 	}
 	
 	container impl
@@ -58,21 +64,21 @@ container Analysis
 				, Share
 			), Descr = "Population per LAU region, split per SexAgeGroup";
 		
-		// container Q_s_shares := 
-			// for_each_nedv(
-				// Sex/name
-				// , '('+AsList('Q_asr/'+SexAgeClasses/name,'+', SexAgeClasses/first_rel)+') / Q_asr/total'
-				// , r
-				// , Share
-			// );
+		container Q_s_shares := 
+			for_each_nedv(
+				Sex/name
+				, '(add('+AsItemList('Q_asr/'+SexAgeClasses/name, SexAgeClasses/Sex_rel)+') / Q_asr/Total)[Share]'
+				, r
+				, Share
+			), Descr = "Share of each sex in Q_asr, the LAU pyramid after the NUTS3 fallback of #12; feeds Checks/Share_<sex>_LAU (issue #20)";
 		
-		// container Q_b_shares := 
-			// for_each_nedv(
-				// BroadClasses/name
-				// , '('+AsList('Q_asr/'+SexAgeClasses/name,'+', SexAgeClasses/BroadClasses_rel)+') / Q_asr/total'
-				// , r
-				// , Share
-			// );
+		container Q_b_shares := 
+			for_each_nedv(
+				BroadClasses/name
+				, '(add('+AsItemList('Q_asr/'+SexAgeClasses/name, SexAgeClasses/BroadClasses_rel)+') / Q_asr/Total)[Share]'
+				, r
+				, Share
+			), Descr = "Share of each broad age class in Q_asr, the LAU pyramid after the NUTS3 fallback of #12; feeds Checks/Share_<broad>_LAU (issue #20)";
 			
 		container Q_asr_RAW := 
 			for_each_nedv(
@@ -184,6 +190,9 @@ container Analysis
 			);
 			
 		attribute<Person> Diff_X_i_P_i (i) := X_asi/Total - P_i, Descr = "difference between output summed pop per grid cell and input total pop.";
+		
+		attribute<bool>   A_i_0_and_P_i_gt0 (i) := A_i == 0f && P_i > 0f, Descr = "cells whose input population is dropped from every output map because the balancing factor collapsed to 0; issue #20";
+		parameter<Person> P_dropped           := sum(A_i_0_and_P_i_gt0 ? P_i : 0[Person]), Descr = "input population that the run drops; the difference between sum(Checks/P_r) and sum(X_asr/Total) up to float32 rounding";
 		
 		attribute<float32>  MAPE (r) := 100f * (1f / count(X_asi/Total,  i/r_rel)[float32]) * sum( abs(P_i - X_asi/Total) / P_i,  i/r_rel), Descr = "Mean Absolute Percentage Error: a measure used to evaluate the accuracy of a forecasting model. It expresses the accuracy as a percentage. Interpretation: Lower MAPE: Indicates a better fitting model, as the errors are smaller in comparison to the actual values. Higher MAPE: Suggests a less accurate model, with larger errors relative to the actual values.";
 		
