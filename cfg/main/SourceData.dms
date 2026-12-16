@@ -131,14 +131,43 @@ container SourceData
 					,string
 				);
 			
+			// Census values that replace values of the delivered census file. The repo file holds rows for every
+			// year; a run uses the rows of ModelParameters/PopYear, matched on GISCO_ID, SEX and AGE as the census file spells them.
+			unit<uint32> Repair_all
+			:	StorageName     = "%ProjDir%/data/POP_AGE_SEX_repair.csv"
+			,	StorageType     = "gdal.vect"
+			,	StorageReadOnly = "true"
+			,	Descr           = "2011: Paris, Marseille and Lyon are 0 in POP_AGE_SEX_2011_AGE_5y_v210525.csv. Their values come from the corrected census POP_AGE_SEX_2011_v161026.csv (Eurostat Census Hub, HC56), whose GISCO_ID otherwise does not match the LAU 2021 codes (IGOR#19)."
+			{
+				attribute<string> Year;
+				attribute<string> GISCO_ID;
+				attribute<string> SEX;
+				attribute<string> AGE;
+				attribute<string> POP;
+			}
+
+			unit<uint32> Repair := select_with_org_rel(Repair_all/Year == ModelParameters/PopYear)
+			{
+				attribute<string> key           := Repair_all/GISCO_ID[org_rel] + ';' + Repair_all/SEX[org_rel] + ';' + Repair_all/AGE[org_rel];
+				attribute<Person> Pop           := float32(Repair_all/POP[org_rel])[Person];
+				attribute<domain> census_rel    := rlookup(key, result/Repair_key);
+				attribute<Person> Pop_delivered := result/Pop_delivered[census_rel];
+
+				parameter<uint32> n_unmatched         := sum(uint32(!IsDefined(census_rel))), Descr = "Repair rows without a row in the census file: they change nothing.";
+				parameter<uint32> n_replacing_nonzero := sum(uint32(Pop_delivered <> 0[Person])), Descr = "Repair rows whose census value is not 0: a new census delivery may have fixed it, check the repair.";
+			}
+
 			unit<uint32> result := domain
 			{
 				attribute<LAU>       LAU_rel          := rlookup(Data/GISCO_ID, /SourceData/RegionalUnits/LAU/GISCO_ID);
 				attribute<LambertEA> geometry (poly)  := SourceData/RegionalUnits/LAU/geometry[LAU_rel];
 				attribute<string>    Sex              := Data/sex;
 				attribute<string>    AgeGroup         := replace(Data/age, 'LT5', 'Y00_04', 'Y5-9', 'Y05_09', 'Y85-89', 'Over85', 'Y90-94', 'Over85', 'Y95-99', 'Over85', 'GE100', 'Over85','-', '_');
-				attribute<Person>    Pop              := float32(Data/Pop)[Person];
-				
+				attribute<string>    Repair_key       := Data/GISCO_ID + ';' + Data/sex + ';' + Data/age;
+				attribute<Repair>    Repair_rel       := rlookup(Repair_key, Repair/key);
+				attribute<Person>    Pop_delivered    := float32(Data/Pop)[Person];
+				attribute<Person>    Pop              := IsDefined(Repair_rel) ? Repair/Pop[Repair_rel] : Pop_delivered;
+
 				attribute<string>    SexAgeClass_name := Sex+'_'+AgeGroup;
 				
 				attribute<SexAgeClasses>       SexAgeClass_rel   := rlookup(SexAgeClass_name, SexAgeClasses/name);
