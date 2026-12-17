@@ -220,8 +220,8 @@ container Analysis
 	}
 	container StoreResults 
 	{
-		parameter<bool> button:= true, ExplicitSuppliers = "abs_pop_1km;rel_pop_1km;";
-			
+		parameter<bool> button:= true, ExplicitSuppliers = "abs_pop_1km;rel_pop_1km;state_i;";
+
 		container abs_pop_1km:= 
 			for_each_nedvat(
 				SexAgeClasses/name
@@ -241,7 +241,28 @@ container Analysis
 			, ModelParameters/store_path+'rel/'+SexAgeClasses/name+'.tif'
 			, 'gdalwrite.grid'
 			);
-		
+
+		//	The state per IPF unit, next to the 1 km grids above. Those aggregate X_asi over i/e_rel and
+		//	thereby lose the LAU split of a 1 km cell that several LAUs share; this store writes i itself:
+		//	per unit its LAU, its 1 km cell, and its population per class. EuroCRISP reads it as its base
+		//	layer and its computational domain (EuroCRISP doc/plan.md §5.2, SourceData/IGOR_Base.dms);
+		//	nothing in IGOR depends on it.
+		unit<uint32> state_i := i
+		,	StorageName = "= ModelParameters/store_path+'state_i.mmd'"
+		,	Descr = "one row per IPF unit i, in the order of i; e_row and e_col are absolute in ProtoDomain_1000m, so point_yx(e_row, e_col, e) rebuilds e_rel"
+		{
+			attribute<string> GISCO_ID := /SourceData/RegionalUnits/LAU/GISCO_ID[i/r_rel];
+			attribute<int32>  e_row    := pointrow(i/e_rel);
+			attribute<int32>  e_col    := pointcol(i/e_rel);
+			attribute<Person> P_i      := /Analysis/P_i;
+
+			container X_asi := for_each_nedv(
+				SexAgeClasses/name
+				, 'result/X_asi/'+SexAgeClasses/name
+				, state_i, Person
+				), Descr = "population per unit i and sex x age class: the unaggregated counterpart of abs_pop_1km";
+		}
+
 	}
 	
 	#include<adhoc_reporting.dms>
