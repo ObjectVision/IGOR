@@ -19,14 +19,26 @@ container RegionalUnits : Using = "Geography;"
 		, StorageType = "gdal.vect"
 		, StorageReadOnly = "True"
 		, SyncMode = "AllTables"
-		, DialogData = "LambertEA";
+		, DialogData = "LambertEA"
+		{
+			unit<uint32> LAU_RG_01M_2021_3035_gpkg
+			{
+				attribute<LambertEA> geometry (poly); // explicit: without this gdal.vect syncs the layer as arc and (poly) consumers get a deprecation warning
+			}
+		}
 		
 		container LAU_overrides_2022
 		: StorageName = "%IGOR_DataDir%/Regions/LAU_RG_01M_2022_3035_overrides.gpkg"
 		, StorageType = "gdal.vect"
 		, StorageReadOnly = "True"
 		, SyncMode = "AllTables"
-		, DialogData = "LambertEA";
+		, DialogData = "LambertEA"
+		{
+			unit<uint32> lau_rg_01m_2022_3035_overrides
+			{
+				attribute<LambertEA> geometry (poly);
+			}
+		}
 		
 		unit<uint32> Country 
 		: StorageName = "%IGOR_DataDir%/Regions/CNTR_RG_01M_2020_3035.shp"
@@ -38,21 +50,21 @@ container RegionalUnits : Using = "Geography;"
 			attribute<bool>      IsEFTA          := EFTA_STAT == 'T'; 
 			attribute<bool>      IsCC            := CC_STAT == 'T'; 
 			attribute<bool>      IsTerritory       := strcount(SVRG_UN, 'Territory') > 0; 
-			unit<uint32> Subset := select_with_attr_by_cond(.,(ModelParameters/Use_Country_selection ? name_engl == /ModelParameters/StudyArea : IsEu || IsEFTA))
+			unit<uint32> subset := select_with_attr_by_cond(.,(ModelParameters/Use_Country_selection ? name_engl == /ModelParameters/StudyArea : IsEU || IsEFTA))
 			{
-				attribute<LambertEA>    geometry_BB (poly, BoundingBox) := points2sequence(BoundingBox/point_set/point, BoundingBox/point_set/Sequence_rel, BoundingBox/point_set/ordinal);
+				attribute<LambertEA>    geometry_BB (poly, BoundingBox) := points2polygon(BoundingBox/point_set/point, BoundingBox/point_set/sequence_rel, BoundingBox/point_set/ordinal);
 				
-				unit<UInt32> BoundingBox : NrOfRows = 1
+				unit<uint32> BoundingBox : nrofrows = 1
 				{
 					parameter<LambertEA> bottom_left  := first(lower_bound(geometry));
 					parameter<LambertEA> top_right    := first(upper_bound(geometry));
-					parameter<LambertEA> top_left     := point_xy(Get_X(bottom_left),Get_Y(top_right), LambertEA);
-					parameter<LambertEA> bottom_right := point_xy(Get_X(top_right),Get_Y(bottom_left), LambertEA);
+					parameter<LambertEA> top_left     := point_xy(get_x(bottom_left),get_y(top_right), LambertEA);
+					parameter<LambertEA> bottom_right := point_xy(get_x(top_right),get_y(bottom_left), LambertEA);
 					
-					unit<UInt32> point_set    : NrOfRows = 5
+					unit<uint32> point_set    : nrofrows = 5
 					{
 						attribute<LambertEA> point        := union_data(., top_left, top_right, bottom_right, bottom_left, top_left);
-						attribute<..>        Sequence_rel := const(0, .);
+						attribute<..>        sequence_rel := const(0, .);
 						attribute<.>         ordinal      := id(.);
 					}
 				}
@@ -76,17 +88,87 @@ container RegionalUnits : Using = "Geography;"
 		{
 			attribute<LambertEA>      geometry        (poly) := Country_Split/geometry_lea[org_rel];
 			attribute<string>         name                   := Country_Split/name[org_rel];
-			attribute<Continental_EU> Continental_EU_rel     := rlookup(name, Continental_EU/values);
+			attribute<Continental_EU> Continental_EU_rel     := rlookup(name, Continental_EU/Values);
 			
 		}
 		
 		unit<uint8> Continental_EU := unique_uint8(Continental_EU_undissolved/name)
 		{
 			attribute<LambertEA>       geometry (poly) := geos_union_polygon(Continental_EU_undissolved/geometry, Continental_EU_undissolved/Continental_EU_rel);
-			attribute<string>          name            := values;
-			attribute<string>          label           := values;
-			attribute<Country/Subset>  Country_rel     := rlookup(name, Country/Subset/name_engl);
-			attribute<string>          country_id      := Country/Subset/CNTR_ID[Country_rel];
+			attribute<string>          name            := Values;
+			attribute<string>          Label           := Values;
+			attribute<Country/subset>  Country_rel     := rlookup(name, Country/subset/name_engl);
+			attribute<string>          country_id      := Country/subset/CNTR_ID[Country_rel];
+		}
+	}
+	
+	/*	CRISP #126 (https://github.com/ObjectVision/CRISP/issues/126):
+		de lopende hypothese daar is dat poly2grid() de LINKERBOVENHOEK van een gridcel toetst en het
+		GHSL-team het CELMIDDEN, en dat een halve-celverschuiving onze delineatie gelijk zou trekken.
+		Deze container meet dat na op de EU-landsgrenzen in het 1km-grid, en weerlegt die hypothese:
+
+			poly2grid()  ==  point_in_polygon(celmidden)   -> 0 verschillende cellen van 4.592.492
+			poly2grid()  vs  point_in_polygon(linkerbovenhoek) -> 58.695 verschillende cellen
+
+		poly2grid() toetst dus al het celmidden, precies de GHSL-conventie; de voorgestelde halve-cel-
+		verschuiving zou het verschil juist INTRODUCEREN (58.731 cellen, zie counts/nr_p2g_vs_shifted).
+		Dat cell_topleft op ronde kilometers ligt (2.636.000 ...) en cell_centre op ...500, bevestigt
+		welk punt welk is.
+
+		De verschuiving zelf staat hieronder wel uitgewerkt, want dat is de manier om poly2grid een
+		ander toetspunt te geven: verschuif niet het grid maar de POLYGONEN, over -0.5 * gridcelmaat.
+		Zo blijft poly2grid bruikbaar (getiled, snel) in plaats van een point_in_polygon over alle cellen.
+	*/
+	container Countries : Descr = "CRISP #126: welk punt van een gridcel toetst poly2grid, en wat doet een halve-celverschuiving?"
+	{
+		unit<uint32> region := impl/Country/subset;
+		unit<ipoint> domain := Geography/impl/domain_1000m;
+
+		attribute<LambertEA> cell_topleft (domain) := id(domain)[LambertEA], Descr = "hoekpunt van de cel: ronde kilometers";
+		attribute<LambertEA> cell_centre  (domain) := domain/geometry,       Descr = "hoekpunt + een halve cel, dus ...500";
+
+		attribute<region> per_domain         (domain) := poly2grid(region/geometry, domain),          Descr = "zoals overal in het model";
+		attribute<region> per_domain_centre  (domain) := point_in_polygon(cell_centre,  region/geometry), Descr = "referentie: celmidden getoetst";
+		attribute<region> per_domain_topleft (domain) := point_in_polygon(cell_topleft, region/geometry), Descr = "referentie: linkerbovenhoek getoetst";
+
+		//	het voorstel uit issue #126: de polygonen een halve cel verschuiven i.p.v. het grid
+		parameter<float64>   cell_size_x := get_x(getprojectionfactor(domain)), Descr = "gridcelmaat in x-richting: +1000 m";
+		parameter<float64>   cell_size_y := get_y(getprojectionfactor(domain)), Descr = "gridcelmaat in y-richting: -1000 m, want het grid loopt naar beneden";
+		parameter<LambertEA> half_cell   := point_xy(0.5d * cell_size_x, 0.5d * cell_size_y, LambertEA), Descr = "xy(500; -500)";
+
+		unit<uint32> point_set := sequence2points(region/geometry)
+		{
+			attribute<LambertEA> point_shifted := point - half_cell;
+		}
+		attribute<LambertEA> geometry_shifted (poly, region) := points2polygon(point_set/point_shifted, point_set/sequence_rel, point_set/ordinal);
+		attribute<region>     per_domain_shifted     (domain) := poly2grid(geometry_shifted, domain), Descr = "poly2grid op een halve cel verschoven polygonen";
+
+		//	nul-veilige codering voor het vergelijken: 0 = in geen enkel land, anders landnummer + 1
+		attribute<uint32> code_p2g     (domain) := IsDefined(per_domain)         ? uint32(per_domain)         + 1 : 0;
+		attribute<uint32> code_centre  (domain) := IsDefined(per_domain_centre)  ? uint32(per_domain_centre)  + 1 : 0;
+		attribute<uint32> code_topleft (domain) := IsDefined(per_domain_topleft) ? uint32(per_domain_topleft) + 1 : 0;
+		attribute<uint32> code_shifted (domain) := IsDefined(per_domain_shifted) ? uint32(per_domain_shifted) + 1 : 0;
+
+		unit<uint8> diff_class : nrofrows = 4
+		{
+			attribute<string> Label      : ['gelijk', 'cel valt weg door de verschuiving', 'cel komt erbij door de verschuiving', 'cel gaat naar een ander land'];
+			attribute<uint32> BrushColor : [rgb(235,235,235), rgb(215,45,45), rgb(45,110,215), rgb(245,175,40)];
+		}
+
+		attribute<diff_class> diff_shifted (domain) := code_p2g == code_shifted
+			? 0[diff_class]
+			: (code_shifted == 0 ? 1[diff_class] : (code_p2g == 0 ? 2[diff_class] : 3[diff_class]))
+		,	Descr = "wat de voorgestelde halve-celverschuiving met de landdelineatie zou doen";
+
+		container counts : Descr = "de tellingen die in issue #126 gerapporteerd zijn"
+		{
+			parameter<uint32> nr_cells_in_a_country := sum(uint32(code_p2g <> 0));
+			parameter<uint32> nr_p2g_vs_centre      := sum(uint32(code_p2g <> code_centre)),  Descr = "0: poly2grid toetst het celmidden";
+			parameter<uint32> nr_p2g_vs_topleft     := sum(uint32(code_p2g <> code_topleft)), Descr = "> 0: poly2grid toetst dus NIET de linkerbovenhoek";
+			parameter<uint32> nr_p2g_vs_shifted     := sum(uint32(code_p2g <> code_shifted)), Descr = "wat de verschuiving zou kosten";
+			parameter<uint32> nr_shift_loses        := sum(uint32(diff_shifted == 1[diff_class]));
+			parameter<uint32> nr_shift_gains        := sum(uint32(diff_shifted == 2[diff_class]));
+			parameter<uint32> nr_shift_reassigns    := sum(uint32(diff_shifted == 3[diff_class]));
 		}
 	}
 	
@@ -100,7 +182,17 @@ container RegionalUnits : Using = "Geography;"
 		attribute<bool>      Keep                := isdefined(rlookup(GISCO_ID, keep_LAUs/gisco_id));
 		attribute<impl/LAU_overrides_2022/lau_rg_01m_2022_3035_overrides> overrides_id := rlookup(GISCO_ID, impl/LAU_overrides_2022/lau_rg_01m_2022_3035_overrides/GISCO_ID);
 		attribute<bool>      use_override        := IsDefined(overrides_id);
-		attribute<LambertEA> geom_override (poly):= use_override ? impl/LAU_overrides_2022/lau_rg_01m_2022_3035_overrides/Geometry[overrides_id] : Geometry;
+
+		//	geom_override takes the 2022 override geometry where one exists. Deliberately NOT written as
+		//	'use_override ? override_geometry : geometry': the ?: operator yields ValueComposition 'arc' for
+		//	polygon operands, which GeoDms 20.x reports as deprecated (and a future major version will refuse).
+		//	A lookup into the union of both geometry sets keeps the 'poly' composition intact.
+		unit<uint32> geom_source := union_unit(., impl/LAU_overrides_2022/lau_rg_01m_2022_3035_overrides)
+		{
+			attribute<LambertEA> geometry (poly) := union_data(., ../geometry, impl/LAU_overrides_2022/lau_rg_01m_2022_3035_overrides/geometry);
+		}
+		attribute<geom_source> geom_source_rel    := use_override ? value(#. + uint32(overrides_id), geom_source) : value(id(.), geom_source);
+		attribute<LambertEA>   geom_override (poly):= geom_source/geometry[geom_source_rel];
 		attribute<NUTS3>     NUTS3_rel           := makedefined(point_in_polygon(centroid_or_mid(geom_override), NUTS3/geometry), rjoin(GISCO_ID, keep_LAUs/gisco_id, keep_LAUs/nuts3_rel));
 		
 		unit<uint32> drop_LAUs:= range(uint32, 0, 3), descr = "LAUs that are forcibly being dropped from the study area" {
@@ -143,24 +235,24 @@ container RegionalUnits : Using = "Geography;"
 	unit<uint32> Country := select_with_attr_by_cond(impl/NUTS/NUTS_RG_01M_2021_3035_gpkg, impl/NUTS/NUTS_RG_01M_2021_3035_gpkg/LEVL_CODE == 0w)
 	{
 		attribute<LambertEA> geometry_lea  (poly) := geometry_base[LambertEA];
-		attribute<bool>      IsEU                 := const(TRUE,.); 
+		attribute<bool>      IsEU                 := const(true,.); 
 
-		unit<uint32> Subset := select_with_org_rel(ModelParameters/Use_Country_selection ? NUTS_NAME == /ModelParameters/StudyArea : IsEu)
+		unit<uint32> subset := select_with_org_rel(ModelParameters/Use_Country_selection ? NUTS_NAME == /ModelParameters/StudyArea : IsEU)
 		{
 			attribute<LambertEA_base>    geometry_base              (poly) := Country/geometry_base[org_rel];
-			attribute<LambertEA_base>    geometry_BB   (poly, BoundingBox) := points2sequence(BoundingBox/point_set/point, BoundingBox/point_set/Sequence_rel, BoundingBox/point_set/ordinal);
+			attribute<LambertEA_base>    geometry_BB   (poly, BoundingBox) := points2polygon(BoundingBox/point_set/point, BoundingBox/point_set/sequence_rel, BoundingBox/point_set/ordinal);
 			
-			unit<UInt32> BoundingBox : NrOfRows = 1
+			unit<uint32> BoundingBox : nrofrows = 1
 			{
 				parameter<LambertEA_base> bottom_left  := first(lower_bound(geometry_base));
 				parameter<LambertEA_base> top_right    := first(upper_bound(geometry_base));
-				parameter<LambertEA_base> top_left     := point_xy(Get_X(bottom_left),Get_Y(top_right), LambertEA_base);
-				parameter<LambertEA_base> bottom_right := point_xy(Get_X(top_right),Get_Y(bottom_left), LambertEA_base);
+				parameter<LambertEA_base> top_left     := point_xy(get_x(bottom_left),get_y(top_right), LambertEA_base);
+				parameter<LambertEA_base> bottom_right := point_xy(get_x(top_right),get_y(bottom_left), LambertEA_base);
 				
-				unit<UInt32> point_set    : NrOfRows = 5
+				unit<uint32> point_set    : nrofrows = 5
 				{
 					attribute<LambertEA_base> point        := union_data(., top_left, top_right, bottom_right, bottom_left, top_left);
-					attribute<..>        Sequence_rel := const(0, .);
+					attribute<..>        sequence_rel := const(0, .);
 					attribute<.>         ordinal      := id(.);
 				}
 			}
