@@ -11,12 +11,17 @@ container IGOR : IntegrityCheck = "GeoDmsVersion() >= 18.0101" // format 17.1.2 
 	
 	container ModelParameters
 	{
+		// A run takes StudyArea and PopYear from the environment variables IGOR_StudyArea and IGOR_PopYear when they are set, and from the *_manually values otherwise,
+		// so that a batch run needs no edit of this file (the idiom of EuroCRISP's ModelParameters.dms, ObjectVision/EuroCRISP#2). The prefix IGOR_ keeps them apart
+		// from the variable StudyArea of EuroCRISP and CRISP, which takes other values ('NL' where IGOR has 'Nederland').
 		parameter<float64>  Gridsize                       := 100d;
 		parameter<string>   PopVersie                      := 'Ardeco'; 
-		parameter<string>   PopYear                        := '2011'; 
+		parameter<string>   PopYear_manually               := '2011', Descr = "census year of the LAU pyramids and the ARDECO grid: 2011 or 2021";
+		parameter<string>   PopYear                        := replace_value(expand(., '%env:IGOR_PopYear%'), 'env:IGOR_PopYear', PopYear_manually);
 		parameter<string>   suffix						   := '_x0';
 		parameter<string>   store_path					   := '%LocalDataProjDir%/reference/'+StudyArea+'_'+PopVersie+'_'+PopYear+'_'+string(Gridsize)+suffix+'/';
-		parameter<string>   StudyArea                      := 'EU'; //in local language; Nederland EU
+		parameter<string>   StudyArea_manually             := 'EU'; //in local language; Nederland EU
+		parameter<string>   StudyArea                      := replace_value(expand(., '%env:IGOR_StudyArea%'), 'env:IGOR_StudyArea', StudyArea_manually);
 		parameter<bool>     Use_Country_selection          := StudyArea != 'EU'; 
 	}
 	
