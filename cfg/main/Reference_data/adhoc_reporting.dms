@@ -47,9 +47,21 @@ container adhoc_reporting
 		attribute<string>	Label:  ['Urban_centre_1M_plus','Urban_centre_250k_1M','Urban_centre_50k_250k', 'Urban_cluster_close','Urban_cluster_remote', 'Rural_close', 'Rural_remote'] ;
 		attribute<string>   code:= string(EK);
 		attribute<uint32> 	BrushColor: [rgb(255,0,0),rgb(255,255,0),rgb(255,255,20),rgb(55,86,35),rgb(55,86,55)];
-		attribute<string> 	name  := AsItemName(Label);
-		container V := for_each_nedv(name, string(id(.))+'[..]', void, .);
+		attribute<string> 	name  := AsItemName(label);
+		attribute<Degurba_lvl1_custom_x_remoteness_x_clustersize> du_rem_custom_cluster_rel: [0,0,1,2,2,3,4];
+		container V := for_each_nedv(name, String(ID(.))+'[..]', void, .);
 	}
+	unit<uint32> Degurba_lvl1_custom_x_remoteness_x_clustersize: nrofrows = 5, Descr = "Degree of urbanisation level 1 typologies" {
+		attribute<uint32> 	EK :	[8, 9, 20, 30, 31];
+		attribute<string>	Label:  ['Urban_centre_250k_plus','Urban_centre_50k_250k', 'Towns_and_suburbs', 'Rural_close', 'Rural_remote'] ;
+		attribute<string>   Code:= string(EK);
+		attribute<uint32> 	BrushColor: [rgb(255,0,0),rgb(255,255,0),rgb(255,255,20),rgb(55,86,35),rgb(55,86,55)];
+		attribute<string> 	name  := AsItemName(label);
+		container V := for_each_nedv(name, String(ID(.))+'[..]', void, .);
+	}
+	//Je zou nog grafiekjes doen population by age and sex, and degree of urbanisation: rural remote, rural close, towns and suburbs, cities <250k, cities >250k
+ 
+	
 	unit<uint32> Clustersize: nrofrows = 4
 	{
 		attribute<float32> cutoff: [0, 50000, 250000, 1000000];
@@ -73,6 +85,7 @@ container adhoc_reporting
 		attribute<country_x_degurba_lv2> cxd_2_rel (e):= rlookup(point_xy(countries_rel, degurbas_grid/du_lv2_rel, upoint), country_x_degurba_lv2/unipt);
 		attribute<country_x_degurba_lv1_x_remoteness> cxd1xr_rel (e):= rlookup(point_xy(countries_rel, degurbas_grid/du_rem_rel, upoint), country_x_degurba_lv1_x_remoteness/unipt);
 		attribute<country_x_degurba_lv1_x_remoteness_x_clustersize> cxd1xrxcs_rel (e):= rlookup(point_xy(countries_rel, degurbas_grid/du_rem_cluster_rel, upoint), country_x_degurba_lv1_x_remoteness_x_clustersize/unipt);
+		attribute<country_x_degurba_lv1_custom_x_remoteness_x_clustersize> cxd1cxrxcs_rel (e):= rlookup(point_xy(countries_rel, degurbas_grid/du_rem_custom_cluster_rel, upoint), country_x_degurba_lv1_custom_x_remoteness_x_clustersize/unipt);
 	}
 	
 	unit<wpoint> degurbas_grid: StorageName = "%IGOR_DataDir%/Reporting/DGUR_LEVEL2_GRD_1KM_2021.tif", StorageReadOnly = "true", StorageType = "gdal.grid", DialogData = "LambertEA" {
@@ -83,7 +96,7 @@ container adhoc_reporting
 		attribute<Degurba_lvl1_x_remoteness> du_rem_rel (e):= rlookup((Degurba_lv1/EK[du_lv1_rel] * 10) + (du_lv1_rel <> Degurba_lv1/V/Urban_centre ? remoteness_grid/Remote[uint32] : 0), Degurba_lvl1_x_remoteness/EK);//rlookup((ReadData * 10) + (du_lv1_rel <> Degurba_lv1/V/Urban_centre ? remoteness_grid/Remote[uint32] : 0), Degurba_lvl1_x_remoteness/EK);
 		attribute<Clustersize> cs_rel (e):= clusters/cs_rel[LoadResults/clusters_rel];
 		attribute<Degurba_lvl1_x_remoteness_x_clustersize> du_rem_cluster_rel (e):= rlookup(Degurba_lvl1_x_remoteness/EK[du_rem_rel] - MakeDefined(cs_rel, 0), Degurba_lvl1_x_remoteness_x_clustersize/EK);
-		
+		attribute<Degurba_lvl1_custom_x_remoteness_x_clustersize> du_rem_custom_cluster_rel (e):= Degurba_lvl1_x_remoteness_x_clustersize/du_rem_custom_cluster_rel[du_rem_cluster_rel];
 	}
 	unit<wpoint> remoteness_grid: StorageName = "%IGOR_DataDir%/Reporting/time_minutes.tif", StorageReadOnly = "true", StorageType = "gdal.grid", DialogData = "LambertEA" {
 		attribute<float32> GridData;
@@ -210,6 +223,7 @@ container adhoc_reporting
 		attribute<float32> s_m:= 	m / Countries/tot_m[first_rel];
 		attribute<float32> cumu_sf:= 1f - (cumulate(s_f, first_rel) - (0.5f * s_f));
 		attribute<float32> cumu_sm:= 1f - (cumulate(s_m, first_rel) - (0.5f * s_m));
+		attribute<float32> pop:= sum(LoadResults/tot, LoadResults/cxd1xrxcs_rel);
 		
 		container share_ageclass_country_x_degurba_lv1_x_remoteness:
 			= for_each_nedv(SexAgeClasses/Label
@@ -232,6 +246,40 @@ container adhoc_reporting
 		}
 		
 	}
-	
+	unit<uint32> country_x_degurba_lv1_custom_x_remoteness_x_clustersize:= combine(countries, Degurba_lvl1_custom_x_remoteness_x_clustersize)
+	{
+		attribute<string>  country:=countries/label[first_rel];
+		attribute<string>  degurba:=Degurba_lvl1_custom_x_remoteness_x_clustersize/label[second_rel];
+		attribute<string>  label:=  countries/label[first_rel] + ' ' + Degurba_lvl1_custom_x_remoteness_x_clustersize/Label[second_rel];
+		attribute<upoint>  unipt:= 	point_xy(first_rel, second_rel, upoint);
+		attribute<float32> f:= 		sum(LoadResults/tot_f, LoadResults/cxd1cxrxcs_rel);
+		attribute<float32> m:= 		sum(LoadResults/tot_m, LoadResults/cxd1cxrxcs_rel);
+		attribute<float32> s_f:= 	f / countries/tot_f[first_rel];
+		attribute<float32> s_m:= 	m / countries/tot_m[first_rel];
+		attribute<float32> cumu_sf:= 1f - (cumulate(s_f, first_rel) - (0.5f * s_f));
+		attribute<float32> cumu_sm:= 1f - (cumulate(s_m, first_rel) - (0.5f * s_m));
+		attribute<float32> pop:= sum(LoadResults/tot, LoadResults/cxd1cxrxcs_rel);
+		
+		container share_ageclass_country_x_degurba_lv1_x_remoteness:
+			= for_each_nedv(SexAgeClasses/Label
+			, 'sum(LoadResults/'+SexAgeClasses/Label+', LoadResults/cxd1cxrxcs_rel) / '+SexAgeClasses/Gender_name
+			, country_x_degurba_lv1_custom_x_remoteness_x_clustersize
+			, float32
+		);
+		
+		unit<uint32> graph_table:= ='union_unit('+asitemlist(strlen(SexAgeClasses/name) > 0 ? 'country_x_degurba_lv1_custom_x_remoteness_x_clustersize' : '')+')'
+		{
+			attribute<string>  label:= cxd_label + ' ' + sac;
+			attribute<string>  cxd_label:= 		='union_data(.,'+asitemlist(strlen(SexAgeClasses/name) > 0 ? 'country_x_degurba_lv1_custom_x_remoteness_x_clustersize/label' : '')+')';
+			attribute<string>  country:= 		='union_data(.,'+asitemlist(strlen(SexAgeClasses/name) > 0 ? 'country_x_degurba_lv1_custom_x_remoteness_x_clustersize/country' : '')+')';
+			attribute<string>  degurba:= 		='union_data(.,'+asitemlist(strlen(SexAgeClasses/name) > 0 ? 'country_x_degurba_lv1_custom_x_remoteness_x_clustersize/degurba' : '')+')';
+			attribute<string>  sac:= 			='union_data(.,'+asitemlist('const('+quote(SexAgeClasses/name)+',country_x_degurba_lv1_custom_x_remoteness_x_clustersize,string)')+')';
+			attribute<string>  sac_read:= 		='union_data(.,'+asitemlist('const('+quote(SexAgeClasses/AgeClasses_readable)+',country_x_degurba_lv1_custom_x_remoteness_x_clustersize,string)')+')';
+			attribute<string>  repsac_read:= 	='union_data(.,'+asitemlist('const('+quote(SexAgeClasses/RepAgeClasses_readable)+',country_x_degurba_lv1_custom_x_remoteness_x_clustersize,string)')+')';
+			attribute<float32> cumu_s:= 		='union_data(.,'+asitemlist(uppercase(SexAgeClasses/Gender_name)='F' ? 'cumu_sf' : 'cumu_sm')+')';
+			attribute<float32> pisd:=			='union_data(.,'+asitemlist('share_ageclass_country_x_degurba_lv1_x_remoteness/'+SexAgeClasses/name)+')';
+		}
+		
+	}
 
 }

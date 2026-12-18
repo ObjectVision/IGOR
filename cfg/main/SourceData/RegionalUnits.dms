@@ -178,7 +178,8 @@ container RegionalUnits : Using = "Geography;"
 		attribute<float32>   count_cel_in_r      := float32(pcount(per_domain));
 		attribute<bool>      IsStudyArea         := IsDefined(point_in_polygon(centroid_or_mid(geometry), Country/subset/geometry_BB[LambertEA]));
 		attribute<bool>      IsContinentalEU     := IsDefined(point_in_polygon(centroid_or_mid(geometry), impl/Continental_EU/geometry));
-		attribute<bool>      Drop                := GISCO_ID = 'DE_12073505' || GISCO_ID = 'FI_099' || GISCO_ID = 'NL_GM0788';
+		attribute<bool>      Drop                := isdefined(rlookup(GISCO_ID, drop_LAUs/gisco_id));
+		attribute<bool>      Keep                := isdefined(rlookup(GISCO_ID, keep_LAUs/gisco_id));
 		attribute<impl/LAU_overrides_2022/lau_rg_01m_2022_3035_overrides> overrides_id := rlookup(GISCO_ID, impl/LAU_overrides_2022/lau_rg_01m_2022_3035_overrides/GISCO_ID);
 		attribute<bool>      use_override        := IsDefined(overrides_id);
 
@@ -192,9 +193,18 @@ container RegionalUnits : Using = "Geography;"
 		}
 		attribute<geom_source> geom_source_rel    := use_override ? value(#. + uint32(overrides_id), geom_source) : value(id(.), geom_source);
 		attribute<LambertEA>   geom_override (poly):= geom_source/geometry[geom_source_rel];
+		attribute<NUTS3>     NUTS3_rel           := makedefined(point_in_polygon(centroid_or_mid(geom_override), NUTS3/geometry), rjoin(GISCO_ID, keep_LAUs/gisco_id, keep_LAUs/nuts3_rel));
 		
+		unit<uint32> drop_LAUs:= range(uint32, 0, 3), descr = "LAUs that are forcibly being dropped from the study area" {
+			attribute<string> gisco_id: ['DE_12073505','FI_099','NL_GM0788'];
+		}
+		unit<uint32> keep_LAUs:= range(uint32, 0, 20), descr = "LAUs that fall out of the point_in_polygon operation but, in case of EU selection, need to be kept in the study area regardless" {
+			attribute<string> gisco_id: ['DK_101','NO_1804','NO_3811','FI_445','SE_0187','HR_02631','NO_4625','IT_038025','EL_38010201','NO_1576','EL_52060000','EL_60010101','NO_1818','FR_22302','EL_29040203','NO_1144','FR_56087','FR_56088','FR_17004','EL_99010000'];
+			attribute<string> nuts3_id: ['DK011','NO071','NO091','FI1C1','SE110','HR036','NO0A2','ITH56','EL631','NO0A3','EL307','EL422','NO071','FRH01','EL642','NO0A1','FRH04','FRH04','FRI32','EL527'];
+			attribute<NUTS3>  nuts3_rel:= rlookup(nuts3_id, NUTS3/label);
+		}
 		
-		unit<uint32> StudyArea := =ModelParameters/Use_Country_selection ? 'select_with_org_rel(IsStudyArea && IsContinentalEU && !Drop)' : 'select_with_org_rel(IsContinentalEU && !Drop)'
+		unit<uint32> StudyArea := =ModelParameters/Use_Country_selection ? 'select_with_org_rel(IsStudyArea && IsContinentalEU && !drop)' : 'select_with_org_rel((IsContinentalEU || keep) && !drop)'
 		{
 			attribute<LambertEA>   geometry                                 (poly) := ../geom_override[org_rel];
 			attribute<.>           per_domain_100m    (Geography/impl/domain_100m) := poly2grid(geometry, Geography/impl/domain_100m);
@@ -203,7 +213,7 @@ container RegionalUnits : Using = "Geography;"
 			attribute<uint32>      as_pl_count                                     := pcount(SourceData/Population/AGEGROUP5_SEX_perLAU/result/LAU_rel);
 			attribute<float32>     pop_as_pl                                       := sum(/SourceData/Population/AGEGROUP5_SEX_perLAU/result/Pop, /SourceData/Population/AGEGROUP5_SEX_perLAU/result/LAU_rel);
 			
-			attribute<NUTS3>       NUTS3_rel                                       := point_in_polygon(centroid_or_mid(geometry), NUTS3/geometry);
+			attribute<NUTS3>       NUTS3_rel                                       := ../NUTS3_rel[org_rel];
 			
 			unit<uint32> no_LAU_rel:= select_with_org_rel(as_pl_count < 1 && strcount(StudyArea/GISCO_ID, 'CH') = 0) 
 			{
@@ -219,6 +229,7 @@ container RegionalUnits : Using = "Geography;"
 	unit<uint32> NUTS3   := select_with_org_rel(impl/NUTS/NUTS_RG_01M_2021_3035_gpkg/LEVL_CODE == 3w)
 	{
 		attribute<LambertEA>      geometry (poly) := org_rel -> geometry_base[LambertEA];
+		attribute<string>		label:= org_rel -> NUTS_ID;
 	}
 	
 	unit<uint32> Country := select_with_attr_by_cond(impl/NUTS/NUTS_RG_01M_2021_3035_gpkg, impl/NUTS/NUTS_RG_01M_2021_3035_gpkg/LEVL_CODE == 0w)
