@@ -132,6 +132,38 @@ container SourceData
 					,string
 				);
 			
+			// The 2011 census file puts most Greeks under codes that match no LAU (mostly 'EL_NA'), and 527 Greek LAUs
+			// have no row in it at all (IGOR#18). JRC posted EL_fallback_values.csv in IGOR#19: population by sex and age
+			// for 6 124 of the 6 137 Greek LAUs of 2021, with the same Greek total as the census file. For PopYear 2011, rows holds the
+			// census rows outside Greece plus all rows of EL_fallback_values.csv. The file replaces all Greek census rows,
+			// not only the missing LAUs, because only then does the Greek total stay that of the census: in 11 LAUs that do
+			// have census rows, the file has 118 983 people fewer than the census, and it has them in other LAUs. For other
+			// years, rows is the census file as delivered, and EL_fallback_values.csv is not read.
+			parameter<bool> use_EL_fallback := ModelParameters/PopYear == '2011';
+
+			unit<uint32> EL_fallback_all
+			:	StorageName     = "%ProjDir%/data/EL_fallback_values.csv"
+			,	StorageType     = "gdal.vect"
+			,	StorageReadOnly = "true"
+			,	Descr           = "2011: population by sex and age per Greek LAU 2021 from JRC (EL_fallback_values.csv in IGOR#19, 2026-11-09), replacing the Greek rows of the census file. The file spells the youngest and the oldest age class Y_LT5 and Y_GE100."
+			{
+				attribute<string> SEX;
+				attribute<string> AGE;
+				attribute<string> GISCO_ID;
+				attribute<string> POP;
+				attribute<string> age_as_census := replace(AGE, 'Y_LT5', 'LT5', 'Y_GE100', 'GE100'), Descr = "AGE as the census file spells it.";
+			}
+
+			unit<uint32> census_kept := select_with_org_rel(left(Data/GISCO_ID, 3) <> 'EL_'), Descr = "The census rows outside Greece; used for PopYear 2011 only.";
+
+			unit<uint32> rows := =use_EL_fallback ? 'union_unit(census_kept, EL_fallback_all)' : 'domain'
+			{
+				attribute<string> GISCO_ID := =use_EL_fallback ? 'union_data(., Data/GISCO_ID[census_kept/org_rel], EL_fallback_all/GISCO_ID)'      : 'Data/GISCO_ID';
+				attribute<string> sex      := =use_EL_fallback ? 'union_data(., Data/sex[census_kept/org_rel], EL_fallback_all/SEX)'                : 'Data/sex';
+				attribute<string> age      := =use_EL_fallback ? 'union_data(., Data/age[census_kept/org_rel], EL_fallback_all/age_as_census)'      : 'Data/age';
+				attribute<string> Pop      := =use_EL_fallback ? 'union_data(., Data/Pop[census_kept/org_rel], EL_fallback_all/POP)'                : 'Data/Pop';
+			}
+
 			// Census values that replace values of the delivered census file. The repo file holds rows for every
 			// year; a run uses the rows of ModelParameters/PopYear, matched on GISCO_ID, SEX and AGE as the census file spells them.
 			unit<uint32> Repair_all
@@ -151,22 +183,22 @@ container SourceData
 			{
 				attribute<string> key           := Repair_all/GISCO_ID[org_rel] + ';' + Repair_all/SEX[org_rel] + ';' + Repair_all/AGE[org_rel];
 				attribute<Person> Pop           := float32(Repair_all/POP[org_rel])[Person];
-				attribute<domain> census_rel    := rlookup(key, result/Repair_key);
+				attribute<result> census_rel    := rlookup(key, result/Repair_key);
 				attribute<Person> Pop_delivered := result/Pop_delivered[census_rel];
 
 				parameter<uint32> n_unmatched         := sum(uint32(!IsDefined(census_rel))), Descr = "Repair rows without a row in the census file: they change nothing.";
 				parameter<uint32> n_replacing_nonzero := sum(uint32(Pop_delivered <> 0[Person])), Descr = "Repair rows whose census value is not 0: a new census delivery may have fixed it, check the repair.";
 			}
 
-			unit<uint32> result := domain
+			unit<uint32> result := rows
 			{
-				attribute<LAU>       LAU_rel          := rlookup(Data/GISCO_ID, /SourceData/RegionalUnits/LAU/GISCO_ID);
+				attribute<LAU>       LAU_rel          := rlookup(rows/GISCO_ID, /SourceData/RegionalUnits/LAU/GISCO_ID);
 				attribute<LambertEA> geometry (poly)  := SourceData/RegionalUnits/LAU/geometry[LAU_rel];
-				attribute<string>    Sex              := Data/sex;
-				attribute<string>    AgeGroup         := replace(Data/age, 'LT5', 'Y00_04', 'Y5-9', 'Y05_09', 'Y85-89', 'Over85', 'Y90-94', 'Over85', 'Y95-99', 'Over85', 'GE100', 'Over85','-', '_');
-				attribute<string>    Repair_key       := Data/GISCO_ID + ';' + Data/sex + ';' + Data/age;
+				attribute<string>    Sex              := rows/sex;
+				attribute<string>    AgeGroup         := replace(rows/age, 'LT5', 'Y00_04', 'Y5-9', 'Y05_09', 'Y85-89', 'Over85', 'Y90-94', 'Over85', 'Y95-99', 'Over85', 'GE100', 'Over85','-', '_');
+				attribute<string>    Repair_key       := rows/GISCO_ID + ';' + rows/sex + ';' + rows/age;
 				attribute<Repair>    Repair_rel       := rlookup(Repair_key, Repair/key);
-				attribute<Person>    Pop_delivered    := float32(Data/Pop)[Person];
+				attribute<Person>    Pop_delivered    := float32(rows/Pop)[Person];
 				attribute<Person>    Pop              := IsDefined(Repair_rel) ? Repair/Pop[Repair_rel] : Pop_delivered;
 
 				attribute<string>    SexAgeClass_name := Sex+'_'+AgeGroup;
@@ -184,9 +216,9 @@ container SourceData
 				// attribute<SexAgeClasses> SexAgeClass_rel := Result/SexAgeClass_rel[org_rel];
 			// }
 			
-			unit<uint32> no_LAU_rel := select_with_org_rel(!IsDefined(result/LAU_rel) && !IsDefined(rlookup(Data/GISCO_ID, RegionalUnits/LAU_org/GISCO_ID))) 
+			unit<uint32> no_LAU_rel := select_with_org_rel(!IsDefined(result/LAU_rel) && !IsDefined(rlookup(rows/GISCO_ID, RegionalUnits/LAU_org/GISCO_ID)))
 			{
-				attribute<string>        GISCO_ID        := Data/GISCO_ID[org_rel];
+				attribute<string>        GISCO_ID        := rows/GISCO_ID[org_rel];
 				attribute<Person>        Pop             := result/Pop[org_rel];
 				attribute<SexAgeClasses> SexAgeClass_rel := result/SexAgeClass_rel[org_rel];
 				attribute<uniques>       u_rel           := rlookup(GISCO_ID, uniques/Values);
