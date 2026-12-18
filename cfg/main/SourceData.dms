@@ -19,7 +19,8 @@ container SourceData
 		{
 			attribute<uint32>  GridData;
 			attribute<uint32>  ReadData (domain_grid);
-			attribute<Person>  Data     (domain_grid) := =ModelParameters/Gridsize == 100d ? '(float32(ReadData) / float32(domain_1000m/NrOf100mCellsPerCell[domain_100m/domain_1000m_rel]))[Person]' : 'float32(ReadData)[Person]';
+			attribute<Person>  Data     (domain_grid) := =ModelParameters/Gridsize == 100d ? '(domain_100m/in_EUplus_LAU ? float32(ReadData) / float32(domain_1000m/NrOfLAU100mCellsPerCell[domain_100m/domain_1000m_rel]) : 0f)[Person]' : 'float32(ReadData)[Person]'
+			, Descr = "At 100 m, each 1 km value is spread evenly over the 100 m cells of its 1 km cell that lie in a LAU of an EU or EFTA country, and other 100 m cells get 0. Spread over all 100 cells, the people of a coastal cell would partly land at sea, where no LAU takes them. The LAUs of Albania, North Macedonia and Serbia do not count, because the ARDECO grid has almost no population there: the people of a cell on their border live on the EU side.";
 		}
 		
 		unit<ipoint> ESTAT_Male

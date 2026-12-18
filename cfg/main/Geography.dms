@@ -119,6 +119,7 @@ container Geography : Using = "Units"
 			
 			attribute<bool>                         in_study_area     := and(Analysis/p_p > 0.0f, IsDefined(r_rel));
 			attribute<SourceData/RegionalUnits/LAU> r_rel_in_sa       := in_study_area ? r_rel : null_u;
+			attribute<bool>                         in_EUplus_LAU     := IsDefined(SourceData/RegionalUnits/LAU_org/per_domain_100m) && SourceData/RegionalUnits/LAU_org/IsEUplus[SourceData/RegionalUnits/LAU_org/per_domain_100m], Descr = "The cell lies in a LAU of an EU or EFTA country, in or outside the study area. SourceData/Population/Ardeco/Data spreads a 1 km cell over these cells only: not over the sea, and not over Albania, North Macedonia or Serbia, which are in the LAU file but have almost no population in the ARDECO grid.";
 			
 			attribute<.>                            domain_100m_rel   := mapping(., domain_100m);
 			attribute<domain_1000m>                 domain_1000m_rel  := mapping(., domain_1000m);
@@ -150,6 +151,7 @@ container Geography : Using = "Units"
 			attribute<.>                           domain_1000m_rel  := mapping(., domain_1000m);
 			
 			attribute<uint8>                       NrOf100mCellsPerCell := pcount_uint8(domain_100m/domain_1000m_rel);
+			attribute<uint8>                       NrOfLAU100mCellsPerCell := uint8(sum(uint32(domain_100m/in_EUplus_LAU), domain_100m/domain_1000m_rel)), Descr = "Number of 100 m cells of this 1 km cell that lie in a LAU of an EU or EFTA country.";
 			attribute<uint8>                       NrOfRegionsPerCell   := unique_count_uint8(domain_100m/r_rel_in_sa, domain_100m/domain_1000m_rel);
 			attribute<bool>                        IsBorderLiner     := NrOfRegionsPerCell > 1b;
 		}
